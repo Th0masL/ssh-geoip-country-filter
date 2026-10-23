@@ -24,7 +24,7 @@
 # sshd: ALL
 #
 # Add the following line in /etc/hosts.allow :
-# sshd: ALL: aclexec /scripts/ipfilter.sh %a
+# sshd: ALL: aclexec /scripts/ssh-geoip-country-filter/ssh-geoip-country-filter.sh %a
 #
 # If you want to use the IP-to-Country lookup, you will have to create an account on Max
 #
@@ -143,7 +143,7 @@ if [[ ! -z "$LICENSE_KEY" ]]; then
 	fi
 
 	# If the MMDB GEOIP file is missing, or if it was last refreshed more than MMDB_REFRESH_FREQUENCY days ago, download it
-	if [[ ! -f "$MMDB_GEOIP_FILE" || $last_mmdb_refresh_in_days > $MMDB_REFRESH_FREQUENCY ]]; then
+	if [[ ! -f "$MMDB_GEOIP_FILE" || $last_mmdb_refresh_in_days -gt $MMDB_REFRESH_FREQUENCY ]]; then
 		# If there is already a tar.gz file, delete it so we can re-download it
 		if [[ -f "/tmp/GeoLite2-Country.tar.gz" ]]; then
 			rm -f "/tmp/GeoLite2-Country.tar.gz"
@@ -205,8 +205,8 @@ if [[ ! -z "$LICENSE_KEY" ]]; then
 		THIS_IP_COUNTRY="ZZ"
 	fi
 
-	# Check if this country code is in the list of the allowed countries
-	if [[ "$ALLOW_COUNTRIES" =~ "$THIS_IP_COUNTRY" ]]; then
+	# Check if this country code is in the list of the allowed countries (whole codes only, so "RE" does not match "FR EE")
+	if [[ " $ALLOW_COUNTRIES " == *" $THIS_IP_COUNTRY "* ]]; then
 		logger -s -p $LOG_FACILITY "ALLOW sshd connection from $IP_ADDRESS ($THIS_IP_COUNTRY) - Last Country DB Refresh: $last_mmdb_refresh_in_days days ago ($last_mmdb_refresh_in_minutes minutes ago)"
 		exit 0 # return true
 	else
