@@ -51,6 +51,8 @@ Packages:
     vim /scripts/ssh-geoip-country-filter/config.ini
     ```
 
+    If either `ALLOW_COUNTRIES` or `LICENSE_KEY` is empty, the script skips MaxMind and allows only addresses matching `ALLOW_IPS`. In this mode, an empty `ALLOW_IPS` or a missing `grepcidr` denies every connection. Verify your own address before enabling the filter.
+
 - Step 6 : Make a backup of the file `/etc/hosts.deny` and add the following line to the original one. This line should be the only content of the file.
 
     ```

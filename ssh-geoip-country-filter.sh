@@ -43,7 +43,7 @@
 # ===========================================
 #
 # Note :
-# To avoid locking yourself out of your server, the script will automatically default to allowing the connection in case of errors.
+# In IP-only mode, only a successful ALLOW_IPS match grants access. GeoIP mode allows connections on setup or download errors.
 #
 # ===========================================
 #
@@ -75,62 +75,36 @@ if [[ -f "$script_directory/config.ini" ]]; then
 	source "$script_directory/config.ini"
 fi
 
-###### BASIC CHECKS TO VERIFY THE REQUIREMENTS ARE MET ######
-
-# Allow the connection if we expect to use a Country Filter but the MaxMind License Key is missing
-if [[ ! -z "$ALLOW_COUNTRIES" && -z "$LICENSE_KEY" ]]; then
-	logger -s -p $LOG_FACILITY "ALLOW sshd connection from $IP_ADDRESS (Error: ALLOW_COUNTRIES is set but LICENSE_KEY is empty)"
-	exit 0 # return true
+# An explicit IP match always takes precedence over country filtering.
+if [[ -n "$ALLOW_IPS" ]] && grepcidr "$ALLOW_IPS" <<< "$IP_ADDRESS" >/dev/null; then
+	logger -s -p "$LOG_FACILITY" "ALLOW sshd connection from $IP_ADDRESS (Whitelisted)"
+	exit 0
 fi
 
-# Allow the connection if there are no Countries and no IPs Whitelist
-if [[ -z "$ALLOW_COUNTRIES" && -z "$ALLOW_IPS" ]]; then
-	logger -s -p $LOG_FACILITY "ALLOW sshd connection from $IP_ADDRESS (Error: Both ALLOW_COUNTRIES and ALLOW_IPS are empty)"
-	exit 0 # return true
-fi
-
-# Allow the connection if some binaries are missing
-if [[ ! $( which grepcidr ) ]]; then
-	logger -s -p $LOG_FACILITY "ALLOW sshd connection from $IP_ADDRESS (Error: The grepcidr binary is missing. Please install it using 'apt-get install grepcidr')"
-	exit 0 # return true
-fi
-if [[ ! $( which mmdblookup ) ]]; then
-	logger -s -p $LOG_FACILITY "ALLOW sshd connection from $IP_ADDRESS (Error: The mmdblookup binary is missing. Please install it using 'apt-get install mmdb-bin'.)"
-	exit 0 # return true
-fi
-
-# Allow the connection if the file /etc/hosts.deny does not contains the required line
-if [[ ! -f /etc/hosts.deny || -z $( cat /etc/hosts.deny | grep "^sshd: ALL$" ) ]]; then
-	logger -s -p $LOG_FACILITY "ALLOW sshd connection from $IP_ADDRESS (Error: Invalid content in /etc/hosts.deny)"
-	exit 0 # return true
-fi
-
-# Allow the connection if the file /etc/hosts.allow does not contains the required line
-if [[ ! -f /etc/hosts.allow || -z $( cat /etc/hosts.allow | grep "^sshd: ALL: aclexec $script_path %a$" ) ]]; then
-	logger -s -p $LOG_FACILITY "ALLOW sshd connection from $IP_ADDRESS (Error: Invalid content in /etc/hosts.allow)"
-	exit 0 # return true
-fi
-
-###### VERIFY IF THE IP ITSELF IS WHITELISTED ######
-
-# First we check if the IP is part of the Whitelisted IPs, and if it is, we will exit now with TRUE(errorlevel:0)
-if [[ ! -z "$ALLOW_IPS" ]]; then
-
-	# Test the IP against the list of Whitelisted IPs
-	echo $IP_ADDRESS | grepcidr "$ALLOW_IPS" &> /dev/null
-	grepcidr_errorlevel=$?
-
-	# If the grepcidr_errorlevel result is 0, it means that this IP is in the list of Whitelisted IPs, so we log an ALLOW message in syslog and we exit with TRUE(errorlevel:0)
-	if [[ $grepcidr_errorlevel -eq 0 ]]; then
-		logger -s -p $LOG_FACILITY "ALLOW sshd connection from $IP_ADDRESS (Whitelisted)"
+# Only enable GeoIP and its error fallbacks when both settings are present.
+if [[ -n "${ALLOW_COUNTRIES//[[:space:]]/}" && -n "${LICENSE_KEY//[[:space:]]/}" ]]; then
+	# Allow the connection if some binaries are missing
+	if [[ ! $( which grepcidr ) ]]; then
+		logger -s -p $LOG_FACILITY "ALLOW sshd connection from $IP_ADDRESS (Error: The grepcidr binary is missing. Please install it using 'apt-get install grepcidr')"
 		exit 0 # return true
 	fi
-fi
+	if [[ ! $( which mmdblookup ) ]]; then
+		logger -s -p $LOG_FACILITY "ALLOW sshd connection from $IP_ADDRESS (Error: The mmdblookup binary is missing. Please install it using 'apt-get install mmdb-bin'.)"
+		exit 0 # return true
+	fi
 
-###### IF THE IP ITSELF IS NOT WHITELISTED, VERIFY IF THE COUNTRY IS WHITELISTED ######
+	# Allow the connection if the file /etc/hosts.deny does not contains the required line
+	if [[ ! -f /etc/hosts.deny || -z $( cat /etc/hosts.deny | grep "^sshd: ALL$" ) ]]; then
+		logger -s -p $LOG_FACILITY "ALLOW sshd connection from $IP_ADDRESS (Error: Invalid content in /etc/hosts.deny)"
+		exit 0 # return true
+	fi
 
-# If the MaxMind License Key is defined in the config, then we will download the MaxMind Country Database File to be able to detect the country of the IP Address
-if [[ ! -z "$LICENSE_KEY" ]]; then
+	# Allow the connection if the file /etc/hosts.allow does not contains the required line
+	if [[ ! -f /etc/hosts.allow || -z $( cat /etc/hosts.allow | grep "^sshd: ALL: aclexec $script_path %a$" ) ]]; then
+		logger -s -p $LOG_FACILITY "ALLOW sshd connection from $IP_ADDRESS (Error: Invalid content in /etc/hosts.allow)"
+		exit 0 # return true
+	fi
+
 	# If the MMDB GEOIP file is already present, check when it was generated
 	if [[ -f "$MMDB_GEOIP_FILE" ]]; then
 		mmdb_last_update_date_epoch=$( stat -c %Y "$MMDB_GEOIP_FILE" )
@@ -213,7 +187,7 @@ if [[ ! -z "$LICENSE_KEY" ]]; then
 		logger -s -p $LOG_FACILITY "DENY sshd connection from $IP_ADDRESS ($THIS_IP_COUNTRY) - Last Country DB Refresh: $last_mmdb_refresh_in_days days ago ($last_mmdb_refresh_in_minutes minutes ago)"
 		exit 1 # return false
 	fi
-else # If the MaxMind functionality is not enabled, exit with FALSE(errorlevel:1) and output a message in syslog)
-	logger -s -p $LOG_FACILITY "DENY sshd connection from $IP_ADDRESS (Not found in the Whitelist, and the License Key is empty so we won't try to verify the country.)"
-	exit 1 # return false
+else
+	logger -s -p "$LOG_FACILITY" "DENY sshd connection from $IP_ADDRESS (IP not in ALLOW_IPS and country filtering disabled)"
+	exit 1
 fi
